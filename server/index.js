@@ -1,7 +1,8 @@
 import Fastify from 'fastify';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 
 import db, {
@@ -161,6 +162,41 @@ function withPrintNames(files) {
   return files.map((f) => ({ ...f, print_name: map.get(f.name) || f.name }));
 }
 
+// Hängt die DB-Tags (JSON-Spalte) als Array an jede Datei und – falls ein
+// Tag-Filter mitgegeben wurde – lässt nur Dateien durch, die mindestens einen
+// der geforderten Tags tragen (ODER-Suche, gleiche Semantik wie /api/db/files).
+function withTags(files, tagsParam) {
+  if (!files.length) return files;
+  let wanted = null;
+  if (tagsParam) {
+    try {
+      const parsed = JSON.parse(tagsParam);
+      if (Array.isArray(parsed)) wanted = parsed.map((t) => String(t).trim()).filter(Boolean);
+    } catch {
+      // kein JSON – Param als einzelner Tag behandeln
+    }
+    if (!wanted || !wanted.length) wanted = [String(tagsParam).trim()].filter(Boolean);
+    if (!wanted.length) wanted = null;
+  }
+  const byName = new Map(getFiles({}).map((r) => [r.name, r]));
+  const out = [];
+  for (const f of files) {
+    let tags = [];
+    const r = byName.get(f.name);
+    if (r?.tags) {
+      try {
+        const parsed = JSON.parse(r.tags);
+        if (Array.isArray(parsed)) tags = parsed.map(String);
+      } catch {
+        tags = []; // beschädigtes JSON wie „keine Tags" behandeln
+      }
+    }
+    if (wanted && !wanted.some((w) => tags.includes(w))) continue;
+    out.push({ ...f, tags });
+  }
+  return out;
+}
+
 app.get('/api/files', async (req, reply) => {
   const cfg = getConfig();
 
@@ -170,14 +206,19 @@ app.get('/api/files', async (req, reply) => {
       return reply.code(400).send({ error: 'Lokaler Pfad nicht konfiguriert' });
     }
     try {
-      const files = await listFilesLocal(cfg);
+      // Nur echte Dateien – Ordner gehören nicht in die Dateiliste und
+      // auch nicht in die Zählung (total).
+      const files = (await listFilesLocal(cfg)).filter((f) => !f.isDirectory);
       indexFoundFiles(files);
-      const out = withPrintNames(filterSearchSort(files, {
-        type: req.query.type || 'all',
-        q: req.query.q || '',
-        sort: req.query.sort || 'name',
-        order: req.query.order || 'asc',
-      }));
+      const out = withTags(
+        withPrintNames(filterSearchSort(files, {
+          type: req.query.type || 'all',
+          q: req.query.q || '',
+          sort: req.query.sort || 'name',
+          order: req.query.order || 'asc',
+        })),
+        req.query.tags,
+      );
       return { count: out.length, total: files.length, files: out, source: 'local' };
     } catch (err) {
       app.log.error({ err }, 'Fehler beim lokalen Auflisten');
@@ -193,14 +234,18 @@ app.get('/api/files', async (req, reply) => {
     return reply.code(400).send({ error: 'NAS nicht konfiguriert (Host oder Share fehlt)' });
   }
   try {
-    const files = await listFiles(cfg);
+    // Nur echte Dateien – Ordner gehören nicht in die Dateiliste.
+    const files = (await listFiles(cfg)).filter((f) => !f.isDirectory);
     indexFoundFiles(files);
-    const out = withPrintNames(filterSearchSort(files, {
-      type: req.query.type || 'all',
-      q: req.query.q || '',
-      sort: req.query.sort || 'name',
-      order: req.query.order || 'asc',
-    }));
+    const out = withTags(
+      withPrintNames(filterSearchSort(files, {
+        type: req.query.type || 'all',
+        q: req.query.q || '',
+        sort: req.query.sort || 'name',
+        order: req.query.order || 'asc',
+      })),
+      req.query.tags,
+    );
     return { count: out.length, total: files.length, files: out };
   } catch (err) {
     app.log.error({ err }, 'Fehler beim Auflisten');
@@ -487,6 +532,63 @@ app.post('/api/db/file/openInSlicer', async (req, reply) => {
       err?.name && err.name !== 'Error' ? `${err.name}: ${err.message}` : err?.message;
     return reply.code(500).send({ error: 'Slicer konnte nicht geöffnet werden', detail });
   }
+});
+
+// --- Roh-Datei für die 3D-Vorschau ausliefern ---------------------------------
+// GET /api/db/file/raw?name=<Dateiname>&path=<relativer Pfad, optional>
+// Die Vorschau im Frontend braucht die Datei-BYTES, um sie mit three.js
+// (STL/OBJ/PLY/3MF/AMF) bzw. occt-import-js (STEP) client-side zu parsen.
+// Lokale Quelle: die Datei wird gestreamt (kein RAM-Voll-Laden im Backend).
+// NAS-Quelle: Hinweis statt Datei (Bytes über SMB wäre eigener Weg, später).
+app.get('/api/db/file/raw', async (req, reply) => {
+  const { name, path: relPath } = req.query || {};
+  if (!name) {
+    return reply.code(400).send({ error: 'name ist erforderlich' });
+  }
+
+  const cfg = getConfig();
+  if (cfg.source !== 'local') {
+    return reply.code(400).send({
+      error:
+        '3D-Vorschau ist nur bei lokaler Quelle möglich. ' +
+        'Konfigurierter Share: ' +
+        (cfg.host && cfg.share
+          ? `//${cfg.host}/${cfg.share}${cfg.path && cfg.path !== '/' ? '/' + cfg.path : ''}`
+          : cfg.path || '/'),
+      source: cfg.source,
+    });
+  }
+  if (!cfg.path) {
+    return reply.code(400).send({ error: 'Lokaler Pfad nicht konfiguriert' });
+  }
+
+  // Relativen Pfad bestimmen: aus der DB (Wahrheit), sonst aus dem Request.
+  let rel = relPath;
+  if (!rel) {
+    const rec = getFileByName(name);
+    rel = rec ? rec.path : undefined;
+  }
+  if (!rel) {
+    return reply.code(404).send({ error: 'Pfad der Datei nicht bekannt' });
+  }
+
+  // Traversal-Schutz: der aufgelöste Pfad muss unter cfg.path bleiben.
+  if (isAbsolute(rel) || relative(cfg.path, join(cfg.path, rel)).startsWith('..')) {
+    return reply.code(400).send({ error: 'Ungültiger Pfad' });
+  }
+
+  const abs = join(cfg.path, rel);
+  const st = await stat(abs).catch(() => null);
+  if (!st || !st.isFile()) {
+    return reply.code(404).send({ error: 'Datei nicht gefunden' });
+  }
+
+  reply.header('Content-Type', 'application/octet-stream');
+  reply.header('Content-Length', st.size);
+  // WICHTIG: `return reply.send(stream)` – in einem async-Handler gilt der
+  // Sendevorgang nur als übernommen, wenn er zurückgegeben wird; ohne return
+  // beendet Fastify die Response sofort leer („stream closed prematurely").
+  return reply.send(createReadStream(abs));
 });
 
 // Übersicht für die rechte Spalte: Verteilung nach Endung + jüngste Dateien.

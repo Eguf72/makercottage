@@ -11,4 +11,10 @@ export default defineConfig({
       '/api': 'http://localhost:4000',
     },
   },
+  build: {
+    // Der 3D-Lazy-Chunk (three.js + Loader + occt-GLUE, F01) ist bewusst
+    // groß (~680 kB – nur im „3D"-Tab geladen); die Standardwarnung (500 kB)
+    // wäre sonst bei jedem Build ein Fehlalarm.
+    chunkSizeWarningLimit: 900,
+  },
 });

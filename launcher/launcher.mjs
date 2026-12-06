@@ -50,6 +50,10 @@ function startServer() {
     cwd: join(root, 'app'),
     env: { ...process.env, PORT: String(port) },
     stdio: 'inherit',
+    // Windows: node.exe ist ein Konsolen-Subsystem → ohne windowsHide öffnet
+    // der Spawn ein schwarzes Zweitle-Fenster neben dem App-Fenster (wenn die
+    // App ohne eigene Konsole gestartet wird – z. B. aus dem NSIS-Installer).
+    windowsHide: true,
   });
   return child;
 }

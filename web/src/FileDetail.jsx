@@ -1,5 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { api } from './api.js';
+
+// 3D-Model-Ansicht (F01) – lazy: three.js/occt-WASM-Chunk lädt erst, wenn der
+// Reiter zum ersten Mal geöffnet wird (Haupt-Bundle bleibt klein).
+const ModelView = lazy(() => import('./ModelView.jsx'));
 
 function formatSize(bytes) {
   if (!bytes) return '0 B';
@@ -45,6 +49,16 @@ function formatDuration(min) {
 // Häufige Filamente als Vorschlag (Freitext bleibt möglich).
 const MATERIALS = ['PLA', 'PETG', 'ABS', 'TPU', 'ASA', 'PC', 'Nylon', 'PET'];
 
+// Häufige Farben als Vorschlag (Freitext bleibt möglich).
+const COLORS = [
+  'Schwarz', 'Weiß', 'Grau', 'Rot', 'Blau', 'Grün', 'Gelb', 'Orange', 'Silber', 'Transparent',
+];
+
+// Häufige Hersteller als Vorschlag (Freitext bleibt möglich).
+const MANUFACTURERS = [
+  'Bambu Lab', 'Prusa', 'Polymaker', 'Overture', 'Sunlu', 'eSun', 'Creality', 'Extrudr',
+];
+
 // Filamente aus dem DB-Feld (JSON-String/Array) in eine Editierliste umwandeln.
 // Immer mind. eine (leere) Zeile zum Eingeben; leere Zeilen werden verworfen.
 function parseFilaments(raw) {
@@ -61,17 +75,43 @@ function parseFilaments(raw) {
   if (!Array.isArray(arr)) arr = [];
   const clean = arr
     .map((x) => ({
+      manufacturer: String(x?.manufacturer ?? ''),
       material: String(x?.material ?? ''),
+      color: String(x?.color ?? ''),
       grams: x?.grams != null && x?.grams !== '' ? String(x.grams) : '',
     }))
-    .filter((x) => x.material !== '' || x.grams !== '');
-  return clean.length ? clean : [{ material: '', grams: '' }];
+    .filter(
+      (x) =>
+        x.manufacturer !== '' || x.material !== '' || x.color !== '' || x.grams !== '',
+    );
+  return clean.length
+    ? clean
+    : [{ manufacturer: '', material: '', color: '', grams: '' }];
+}
+
+// Tags aus der DB-Spalte (JSON-String, z. B. '["Büro","Klammer"]') in ein
+// Array umwandeln. Beschädigtes JSON wird wie „keine Tags" behandelt.
+function parseTags(raw) {
+  let arr = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      arr = JSON.parse(raw);
+    } catch {
+      arr = [];
+    }
+  }
+  if (!Array.isArray(arr)) arr = [];
+  return arr.map(String).filter(Boolean);
 }
 
 /**
- * Detail-Ansicht einer Datei in zwei Tabs:
+ * Detail-Ansicht einer Datei in drei Tabs:
  *  - „Druck"     : Druckzeit, Kosten, Filamente, Nozzle, Platten, Notizen
  *                  (editierbar, pro Datei gespeichert)
+ *  - „Tags"      : Tags als Chips ansehen/hinzufügen/entfernen (sofort
+ *                  gespeichert, danach als Filter in der Liste nutzbar)
  *  - „Metadaten" : Endung, Größe, Datum, Pfad, DB-ID (nur Anzeigen)
  * Die Daten kommen aus der DB (falls vorhanden), sonst aus dem Live-Scan.
  * `onSaved` lädt die Liste neu; `onClose` schließt (nur im Modal-Modus).
@@ -84,14 +124,20 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
   const [rec, setRecord] = useState(null); // DB-Eintrag (falls vorhanden)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('print'); // 'print' | 'meta'
+  const [tab, setTab] = useState('print'); // 'print' | 'model3d' | 'tags' | 'meta'
+
+  // Tags dieser Datei + Eingabefeld-Status (Tab „Tags").
+  const [tags, setTags] = useState([]);
+  const [tagInput, setTagInput] = useState('');
+  const [savingTags, setSavingTags] = useState(false);
+  const [tagsSaved, setTagsSaved] = useState(false);
 
   // Druck-Felder (editierbar, pro Datei gespeichert).
   const [print, setPrint] = useState({
     name: '', // Druckname – kann vom Dateinamen abweichen
     time: '',
     cost: '',
-    filaments: [{ material: '', grams: '' }], // mehrere Filamente, je Material + Menge
+    filaments: [{ manufacturer: '', material: '', color: '', grams: '' }], // je Filament: Hersteller, Typ, Farbe, Menge
     nozzle: '',
     plates: '',
     notes: '',
@@ -155,7 +201,10 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
     }));
   // Neue leere Filament-Zeile anhängen.
   const addFilament = () =>
-    setPrint((p) => ({ ...p, filaments: [...p.filaments, { material: '', grams: '' }] }));
+    setPrint((p) => ({
+      ...p,
+      filaments: [...p.filaments, { manufacturer: '', material: '', color: '', grams: '' }],
+    }));
   // Filament-Zeile entfernen (mindestens eine Zeile bleibt).
   const removeFilament = (i) =>
     setPrint((p) => ({
@@ -166,7 +215,7 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
           : p.filaments.filter((_, idx) => idx !== i),
     }));
 
-  // Beim Öffnen den vollen DB-Eintrag (Druckdaten) nachladen.
+  // Beim Öffnen den vollen DB-Eintrag (Druckdaten + Tags) nachladen.
   useEffect(() => {
     let alive = true;
     setLoading(true);
@@ -179,6 +228,7 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
         const f = res.file || null;
         setRecord(f);
         setPricePerKg(Number(res.pricePerKg) || 0);
+        setTags(parseTags(f?.tags));
         setPrint({
           name: f?.print_name || file.name,
           time: f?.print_time_min != null ? String(f.print_time_min) : '',
@@ -192,6 +242,7 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
       .catch(() => {
         if (!alive) return;
         setRecord(null); // Datei noch nicht in der DB – beim Speichern wird sie angelegt
+        setTags([]); // kein DB-Eintrag -> keine Tags
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -211,6 +262,40 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [inline, savingPrint, onClose]);
+
+  // Tags speichern (JSON-Array an das Backend). Wird von Add/Remove direkt
+  // aufgerufen – die Änderungen sind sofort persistiert.
+  const saveTags = async (next) => {
+    setSavingTags(true);
+    setError('');
+    setTagsSaved(false);
+    try {
+      await api.updateFileTags(file.name, next);
+      setTags(next);
+      setRecord((r) => (r ? { ...r, tags: JSON.stringify(next) } : r));
+      setTagsSaved(true);
+      setTimeout(() => setTagsSaved(false), 2000);
+      if (onSaved) onSaved(); // Liste neu laden, damit Filter/Chips aktuell sind
+    } catch (e) {
+      setError('Fehler beim Speichern der Tags: ' + e.message);
+    } finally {
+      setSavingTags(false);
+    }
+  };
+
+  // Tag aus dem Eingabefeld übernehmen (Enter oder Button).
+  const addTag = () => {
+    const t = tagInput.trim();
+    if (!t) return;
+    setTagInput('');
+    if (tags.includes(t)) return; // Duplikate ignorieren
+    saveTags([...tags, t]);
+  };
+
+  // Tag entfernen (✕ am Chip) und sofort speichern.
+  const removeTag = (t) => {
+    saveTags(tags.filter((x) => x !== t));
+  };
 
   const handleSavePrint = async () => {
     setSavingPrint(true);
@@ -258,7 +343,7 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
   // mounten und der Tippfokus in den Eingabefeldern verloren gehen.
   const body = (
     <>
-      {/* Tab-Umschalter: Druck · Metadaten */}
+      {/* Tab-Umschalter: Druck · 3D · Tags · Metadaten */}
       <div className="detail-tabs" role="tablist">
         <button
           type="button"
@@ -268,6 +353,25 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
           onClick={() => setTab('print')}
         >
           Druck
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'model3d'}
+          className={tab === 'model3d' ? 'active' : ''}
+          title="Automatisch aus der Datei erzeugte 3D-Ansicht"
+          onClick={() => setTab('model3d')}
+        >
+          🧊 3D
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'tags'}
+          className={tab === 'tags' ? 'active' : ''}
+          onClick={() => setTab('tags')}
+        >
+          Tags
         </button>
         <button
           type="button"
@@ -283,11 +387,17 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
       <div className="dialog-body">
         {loading ? (
           <p className="loading">Lade Metadaten …</p>
+        ) : tab === 'model3d' ? (
+          /* ---------------- Tab 2: 3D-Model-Ansicht ---------------- */
+          <Suspense fallback={<p className="loading">3D-Ansicht wird geladen …</p>}>
+            <ModelView file={view} />
+          </Suspense>
         ) : tab === 'print' ? (
           /* ---------------- Tab 1: Druck-Informationen ---------------- */
           <>
             <div className="print-grid">
-              <label>
+              {/* Volle Breite: Identifikation des Drucks */}
+              <label style={{ gridColumn: '1 / -1' }}>
                 Druckname
                 <input
                   value={print.name}
@@ -335,49 +445,6 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
               </label>
 
               <label>
-                Benötigte Filamente
-                {print.filaments.map((f, i) => (
-                  <div key={i} style={{ display: 'flex', gap: '0.5rem' }}>
-                    <input
-                      list="mc-materials"
-                      value={f.material}
-                      onChange={(e) => setF(i, 'material', e.target.value)}
-                      placeholder="PLA/PETG/ABS..."
-                      style={{ flex: 1 }}
-                    />
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="0.01"
-                      value={f.grams || ''}
-                      onChange={(e) => setF(i, 'grams', e.target.value)}
-                      placeholder="g"
-                      style={{ width: 40 }}
-                    />
-                    {print.filaments.length > 1 && (
-                      <button
-                        type="button"
-                        className="link"
-                        style={{ marginLeft: '0.5rem' }}
-                        onClick={() => removeFilament(i)}
-                      >
-                        entfernen
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="link"
-                  style={{ marginTop: '0.5rem' }}
-                  onClick={addFilament}
-                >
-                  Filament hinzufügen
-                </button>
-              </label>
-
-              <label>
                 Nozzle-Größe
                 <input
                   value={print.nozzle}
@@ -397,7 +464,85 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
                 />
               </label>
 
-              <label>
+              {/* Volle Breite: Filamente als kompakte Blöcke (kein seitliches
+                  Scrollen – 4 Felder in einer Reihe passen nicht ins Panel). */}
+              <label style={{ gridColumn: '1 / -1' }}>
+                Benötigte Filamente
+                {print.filaments.map((f, i) => (
+                  <div className="fila-block" key={i}>
+                    <div className="fila-head">
+                      <span className="muted" style={{ fontSize: '0.75rem' }}>
+                        Filament {i + 1}
+                      </span>
+                      {print.filaments.length > 1 && (
+                        <button
+                          type="button"
+                          className="link"
+                          title="Dieses Filament entfernen"
+                          aria-label={`Filament ${i + 1} entfernen`}
+                          onClick={() => removeFilament(i)}
+                        >
+                          ✕ entfernen
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="fila-field">
+                      <span>Hersteller</span>
+                      <input
+                        list="mc-manufacturers"
+                        value={f.manufacturer}
+                        onChange={(e) => setF(i, 'manufacturer', e.target.value)}
+                        placeholder="z. B. Bambu Lab"
+                      />
+                    </div>
+
+                    <div className="fila-field">
+                      <span>Typ</span>
+                      <input
+                        list="mc-materials"
+                        value={f.material}
+                        onChange={(e) => setF(i, 'material', e.target.value)}
+                        placeholder="z. B. PLA"
+                      />
+                    </div>
+
+                    <div className="fila-field">
+                      <span>Farbe</span>
+                      <input
+                        list="mc-colors"
+                        value={f.color}
+                        onChange={(e) => setF(i, 'color', e.target.value)}
+                        placeholder="z. B. Schwarz"
+                      />
+                    </div>
+
+                    <div className="fila-field">
+                      <span>Menge (g)</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.01"
+                        value={f.grams || ''}
+                        onChange={(e) => setF(i, 'grams', e.target.value)}
+                        placeholder="z. B. 25"
+                      />
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="link"
+                  style={{ marginTop: '0.25rem' }}
+                  onClick={addFilament}
+                >
+                  + Filament hinzufügen
+                </button>
+              </label>
+
+              {/* Volle Breite: freier Text braucht die Platzbreite */}
+              <label style={{ gridColumn: '1 / -1' }}>
                 Bemerkung
                 <textarea
                   rows={3}
@@ -406,17 +551,103 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
                   placeholder="Probleme, Einstellungen, Nachbearbeitung …"
                 />
               </label>
-
-              {/* Vorschläge für Material-Auswahl */}
-              <datalist id="mc-materials">
-                {MATERIALS.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
             </div>
+
+            {/* Vorschläge für Manufacturer-/Material-/Farb-Auswahl (unsichtbar) */}
+            <datalist id="mc-materials">
+              {MATERIALS.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <datalist id="mc-colors">
+              {COLORS.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <datalist id="mc-manufacturers">
+              {MANUFACTURERS.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+          </>
+        ) : tab === 'tags' ? (
+          /* ---------------- Tab 3: Tags ---------------- */
+          <>
+            <p className="muted" style={{ marginTop: 0 }}>
+              Tags gruppieren Dateien thematisch (z. B. „Büro" oder „Klammer").
+              Änderungen werden sofort gespeichert und stehen anschließend als
+              Filter in der Dateiliste bereit.
+            </p>
+
+            <label>
+              Tag hinzufügen
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <input
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addTag();
+                    }
+                  }}
+                  placeholder="z. B. Büro"
+                />
+                <button
+                  type="button"
+                  onClick={addTag}
+                  disabled={savingTags || !tagInput.trim()}
+                >
+                  Hinzufügen
+                </button>
+              </div>
+            </label>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+              {tags.length === 0 && !loading && (
+                <span className="muted">Noch keine Tags gesetzt.</span>
+              )}
+              {tags.map((t) => (
+                <span
+                  key={t}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    padding: '0.25rem 0.6rem',
+                    borderRadius: '999px',
+                    background: 'var(--accent)',
+                    color: '#fff',
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  🏷️ {t}
+                  <button
+                    type="button"
+                    aria-label={`Tag ${t} entfernen`}
+                    title="Tag entfernen"
+                    onClick={() => removeTag(t)}
+                    disabled={savingTags}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'inherit',
+                      cursor: 'pointer',
+                      padding: 0,
+                      lineHeight: 1,
+                    }}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            {savingTags && <p className="muted">Speichere …</p>}
+            {tagsSaved && <p className="ok">✓ Tags gespeichert</p>}
           </>
         ) : (
-          /* ---------------- Tab 2: Metadaten (nur Anzeigen) ---------------- */
+          /* ---------------- Tab 4: Metadaten (nur Anzeigen) ---------------- */
           <>
             <div className="detail-row">
               <strong>Endung</strong>
@@ -437,6 +668,12 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
               <div className="detail-row">
                 <strong>Erstellt</strong>
                 <span>{formatDate(view.created_at)}</span>
+              </div>
+            )}
+            {parseTags(view.tags).length > 0 && (
+              <div className="detail-row">
+                <strong>Tags</strong>
+                <span>🏷️ {parseTags(view.tags).join(', ')}</span>
               </div>
             )}
             <div className="detail-row">
@@ -503,6 +740,7 @@ export default function FileDetail({ file, onClose, onSaved, inline = false }) {
             )}
           </>
         ) : (
+          // Tags- und Metadaten-Tab: Änderungen speichern sofort, nur Schließen.
           !inline && (
             <button type="button" className="secondary" onClick={onClose}>
               Schließen

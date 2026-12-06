@@ -5,6 +5,160 @@ Aufgabenliste: `AUFGABEN.md` · Gesamtplan: siehe Chat-Verlauf.
 
 ---
 
+## 2026-12-06 (Abend) – v0.9.0: Automatische 3D-Model-Ansicht (T65, F01)
+- **Wunsch:** „Kann eine Model-Ansicht automatisch aus den Dateien generiert
+  werden und in den Infos dargestellt werden?" – **Ja.** Umsetzung als neuer
+  Reiter „🧩 3D" im Detail-Panel.
+- **Minor-Bump `0.8.0` → `0.9.0`** (neue Fähigkeit; 0.8.0 ist weiterhin
+  unveröffentlicht, kein eigener Tag). Sync in `version.js`, 3× `package.json`,
+  3× Lockfile, `database.js` defaultSettings.
+- **Backend `server/index.js` – `GET /api/db/file/raw`:** streamt die Roh-Datei
+  von der lokalen Quelle (relativer Pfad aus der DB, sonst Request;
+  Traversal-Schutz `relative(cfg.path, abs)`; NAS-Quelle → 400 mit
+  Share-Hinweis; 404/400-Fehlerzweife geprüft).
+  - **Bug gefunden+gefixt (wichtig):** `reply.send(createReadStream(...))`
+    **ohne `return`** in einem async-Handler → Fastify 5 beendet die Response
+    sofort leer (Log: „stream closed prematurely"; 200 mit Content-Length,
+    aber 0 Bytes). Fix: `return reply.send(stream)`. Minimale-Repro-Varianten
+    getestet: sync-Handler / `return reply.send()` / `return stream` ✓ ·
+    async ohne return ✗ (0 Bytes bei Fastify 5.2.1 + Node 26.13.0).
+- **Frontend:**
+  - **`web/src/ModelView.jsx` (neu):** three.js 0.187-Szene (ResizeObserver,
+    Kamera auf Bounding-Box geformt, Hemisphere+Dir-Licht, OrbitControls mit
+    Damping, GridHelper **zentriert unter dem Modell** – erster Versuch lag
+    am Ursprung und „schwebte" seitlich, per Screenshot gefunden), loader je
+    Endung: STL/PLY/OBJ/AMF/3MF via `three/examples/jsm`, **STEP/STP via
+    `occt-import-js` (OpenCascade-WASM, `ReadStepFile` → BufferGeometry je
+    Mesh, Normalen-Fallback `computeVertexNormals`)**. Sauber dispose
+    (StrictMode-doppelte Effekte abgedeckt) + Fortschritt/Ladezustände/Hinweise.
+  - **FileDetail.jsx:** 4 Reiter (Druck · 🧩 3D · Tags · Metadaten);
+    `React.lazy(() => import('./ModelView.jsx'))` + Suspense → three/occt
+    landen in einem eigenen Chunk (**679 kB / gzip 178 kB**), WASM als
+    `?url`-Asset (7,6 MB) – beides lädt **erst beim Öffnen des 3D-Tabs**.
+    `vite.config.js` `chunkSizeWarningLimit: 900` (bewusst großer Lazy-Chunk).
+  - **api.js:** `rawFileUrl(name, path)`.
+- **Deps:** `three@0.187.0`, `occt-import-js@0.0.23` (web).
+- **Verifiziert live im Browser (OpenCode-Browser gegen localhost:4000):**
+  - 3MF „0.5+Wide+Baseplates": Maße 328×475×4 mm, 6.448 Dreiecke, 4 Körper ✓
+  - STEP „hydroponics … kit" (WASM-Pfad): 535×491×24 mm, 9.488 Dreiecke,
+    8 Körper ✓ – WASM läd und parst in Sekundenbruchteilen
+  - STL „4-Ostereier1" (43 MB): 860.640 Dreiecke, gerendert in ~0,5 s ✓
+  - 0 Console-Errors in allen drei Fällen; Screenshot bestätigt Optik
+    (Modell in App-Akzent-Orange, Raster darunter, Footer v0.9.0 sichtbar)
+  - Raw-Endpunkt: STL 43.032.084 Bytes / STEP 435.669 Bytes / 3MF 323.947
+    Bytes über die Leitung ✓ · Traversal (`path=../../.zshrc`) → 400 ✓ ·
+    unbekannte Datei → 404 ✓ · `/api/version` → `0.9.0` ✓
+- **Nicht umgesetzt (bewusst offen):** Gcode-Werkzeugweg-Ansicht (eigene,
+  andersartige Ansicht), Byte-Streaming über SMB für NAS-Quelle.
+
+---
+
+## 2026-12-06 (Nachmittag) – Diagnose: GitHub-Erreichbarkeit + Windows-Start (T64)
+- **Anlass:** Zwei Nutzer-Fragen: (1) „Projekt unter dem Namen nicht bei GitHub
+  gefunden", (2) „Windows-Version lässt sich nicht starten".
+- **GitHub: Repo ist da und auffindbar (kein Bug).** `GET
+  /repos/Eguf72/makercottage` → HTTP 200, `"private": false`, Beschreibung
+  gesetzt, Web-UI 200, Releases-Page 200, Release `v0.7.0` mit 5 Assets
+  (`MakerCottage-Setup-0.7.0-x64.exe` etc.). GitHub-**Suche** über die API
+  findet das Repo (`q=makercottage in:name` und auch `q=MakerCottage` →
+  `total_count: 1`). Vermutung für den Fehlgriff: Suche im **Code-Tab**
+  (leer/logged-out), falscher Owner-Name erwartet oder Google-Suche.
+  Empfehlung: GitHub-`topics` ergänzen (zurzeit keine gesetzt) → bessere
+  Auffindbarkeit bei thematischen Suchen.
+- **Windows-Start: echter Bug gefunden, gefixt.** Symptom in
+  `electron/main.js` (v0.7.0-Installer): `await import(getLauncherPath())`
+  übergibt eine **Backslash-Windows-Pfadangabe** (z. B. `C:\Program
+  Files\MakerCottage\resources\launcher\launcher.mjs`) an den dynamischen
+  ESM-Import. Node/Electron deckt das führende `C:` als **URL-Scheme** auf →
+  Loader-Fehler `ERR_UNSUPPORTED_ESM_URL_SCHEME` („Only URLs with a scheme
+  in: file, data, and node … Received protocol 'c:'"). Der Fehler wird vom
+  `catch` abgefangen → `dialog.showErrorBox('MakerCottage konnte nicht
+  starten')` → App beendet sich (sieht aus wie „startet nicht").
+  - **Empirisch bestätigt** mit genau der CI-Node-Version (`v26.13.0`, auch in
+    Electron 45 gebündelt): gleicher Meldungstext/Code.
+  - **Warum erst jetzt sichtbar:** die GUI war nur auf macOS verifiziert (dort
+    funktionieren absolute Pfade im `import()` – `specifier[0] === '/'`); die
+    CI hat den Windows-Installer nur **gebaut**, nie **gestartet**; NSIS
+    Smoke-Test existiert nicht.
+  - **Fix `electron/main.js`:** neuer Helper `importLauncher()` –
+    `import(pathToFileURL(esmPath).href)` (dasselbe Muster, das
+    `launcher.mjs` für `--check` schon nutzt). `node --check` grün.
+  - **Zusatz-Fix `launcher/launcher.mjs`:** `windowsHide: true` beim
+    `spawn(bin/node.exe …)` – ohne die Flag blende Windows ein schwarzes
+    Konsolen-Zweitfenster neben der App (node.exe ist Konsolen-Subsystem; die
+    App startet ohne eigene Konsole aus dem Installer heraus).
+- **Betroffen:** der publizierte Installer **v0.7.0** (Windows). Der Fix
+  landet mit dem **nächsten Tag-Push/CI-Run** (v0.8.0 baut frische Installer).
+  macOS/Linux sind nicht betroffen.
+- **Hinweis Un-Signierung:** der NSIS-Installer ist un-signiert; beim ersten
+  Start unter Windows zeigt **SmartScreen** „Windows-PC geschützt" →
+  „Weitere Informationen" → „Trotzdem ausführen". Falls der Installer selbst
+  gar nicht startet, ist das die wahrscheinlichste Ursache (kein Bug).
+- **Nicht verifiziert:** ein echter Windows-Runtime-Test (kein Windows-Rechner
+  im Haus). Nächster verlässlicher Schritt: Tag-Push → CI-Installer → test auf
+  dem Windows-Gerät; alternativ `electron-builder --win`-Smoke-Script.
+
+---
+
+## 2026-12-06 – v0.8.0: Tags, Filament-Metadaten & Vollbild-Layout
+- **Minor-Bump `0.7.0` → `0.8.0`** (neue Fähigkeiten: Tags bearbeiten/filtern,
+  Filament-Metadaten, Vollbild-Layout). Konsistent in allen Quellen:
+  - `server/package.json`, `web/package.json`, `electron/package.json` → `0.8.0`
+  - `web/src/version.js` `VERSION` → `'0.8.0'` (+ Changelog-Kommentar)
+  - `server/database.js` `defaultSettings` `version` → `'0.8.0'`
+    (nur neue DBs; bestehende behalten ihren gespeicherten Wert;
+    `db_version` bleibt `5` – kein Schema-Änderung)
+  - alle 3 `package-lock.json`-Roots synchron (`npm install
+    --package-lock-only`, nur Versionszeilen geändert)
+- **🏷️ Tags (neues Feature):**
+  - Tags leben je Datei als **JSON-Array** in der TEXT-Spalte `tags`
+    (`["Büro","Klammer"]`); beschädigtes JSON wird wie „keine Tags" behandelt.
+  - **Detail-Panel, neuer Reiter „Tags"** (`FileDetail.jsx`): Chips ansehen,
+    hinzufügen (Input + Enter oder „Hinzufügen"-Button, Duplikate ignoriert)
+    und entfernen (✕ am Chip) – **sofortiges Speichern** (`api.updateFileTags`,
+    kein eigener Speichern-Button im Tab), Feedback „Speichere …"/„✓ Tags
+    gespeichert". Metadaten-Reiter zeigt Tags zusätzlich als Zeile.
+  - **Tag-Filter in der Dateiliste** (`FileList.jsx`): Filter-Input (Enter),
+    aktive Filter-Tags als entfernbare Chips, „Tags zurücksetzen"; beim
+    Setzen/Entfernen wird direkt neu geladen. Datei-Zeilen zeigen Tags als
+    🏷️-Anhang (`tags.join(', ')`).
+  - **Backend-Filter** (`database.js` `getFiles()`): `?tags=` akzeptiert
+    Einzel-Tag ODER JSON-Array (Frontend sendet `JSON.stringify(tags)`);
+    mehrere Tags werden **SQL-OR-verknüpft** (`LIKE '%"Tag"%' ESCAPE '\'`,
+    ein Platzhalter pro Tag); exakter JSON-Element-Match, damit „Büro" nicht
+    „Bürostuhl" trifft; `%`/`_`/`\` maskiert (kein Wildcard-/Injection-Problem).
+  - `server/index.js` neue `withTags()`: `/api/files` (lokal + NAS) hängt
+    Tags je Datei an und filtert bei `?tags=` mit gleicher OR-Semantik.
+- **🧵 Filament-Metadaten:** Filament-Zeilen im Druck-Reiter sind jetzt
+  **Blöcke** (volle Panel-Breite, kein seitliches Scrollen) mit vier Feldern
+  **Hersteller · Typ · Farbe · Menge (g)** – Vorschläge über Datalists
+  (`mc-manufacturers`/`mc-materials`/`mc-colors`, Freitext möglich). Im DB-JSON
+  `filaments` stehen je Eintrag `{ manufacturer, material, color, grams }`
+  (`updateFilePrint` filtert Zeilen ohne jeden Inhalt).
+- **🖼️ Vollbild-Layout (Fix):** die Seite scrollt nie mehr als Ganzes – der
+  Footer bleibt immer sichtbar. Höhenkette: `html, body` **+ `#root
+  { height: 100% }`** (die fehlende Regel war die Ursache: Reacts Render-Div
+  brach die Kette, die App wuchs auf Inhaltshöhe) + `.app { height: 100%;
+  display: flex; flex-direction: column }`. `.filelist-body { flex: 1 1 auto;
+  min-height: 0 }` füllt die Höhe zwischen Header/Nav und Footer; Tabelle
+  (`.filelist-table-wrap`, 320px) und Detail-Panel (`.filelist-detail`)
+  scrollen nur intern; `.card.file-card { height: 100% }`. ≤800px: stapelnd.
+- **Klick-Auswahl:** „Hintergrund-Klick hebt Auswahl auf" hängt jetzt am
+  `document` statt am `.filelist-body`-Div (freie Flächen unterhalb/außerhalb
+  kamen sonst nicht an); ausgenommen bleiben `tr`, `.filelist-detail` und neu
+  die Filterleiste `.controls` (Buttons dort lösen keine Abwahl mehr aus).
+- **`/api/files` listet nur echte Dateien** (`isDirectory` gefiltert) – keine
+  Ordner mehr in Liste, Suche und `total`-Zählung.
+- **Doku:** `CHANGELOG.md` (neu) mit vollständigem v0.8.0-Eintrag;
+  `README.md` (Badge 0.8.0, Funktionen/API/Screenshots-Hinweis,
+  Versionierungs-Beispiele); `AUFGABEN.md` T61–T63 + Stand-Zeile.
+- **Verifiziert (manuell im Browser gegen den Live-Server):** Build grün;
+  Einzel-Tag-Filter (`?tags=B%C3%BCro` → nur `bracket.step`), OR-Suche
+  (`?tags=["Büro","Klammer"]`), `POST /api/db/file/tags` → `{ok:true}`;
+  Layout füllt das Fenster, Footer sichtbar, Filament-Felder setzen/lesen.
+
+---
+
 ## 2026-11-16 (CI) – T60: native Cross-Platform-Builds via GitHub-Actions
 - **`.github/workflows/electron-build.yml`** (neu): Job `build` (Matrix) + Job `release`.
   - **Matrix – 3 native Builds, KEIN Cross-Compile** (jeder native Runner baut seine

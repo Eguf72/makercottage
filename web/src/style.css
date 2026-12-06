@@ -14,8 +14,24 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: 100%;
+}
+
+/* React-Mount-Punkt: braucht selbst eine feste Höhe, damit .app
+   (height: 100%) sie überhaupt auflösen kann. Ohne diese Regel wächst
+   die App auf ihre Inhaltshöhe und der untere Bereich wird vom
+   overflow:hidden des body abgeschnitten. */
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
+  /* Vollbild-Layout: die Seite selbst scrollt nicht – vertikal scrollen
+     ausschließlich die Dateiliste, das Detail-Panel bzw. <main>. */
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -23,9 +39,23 @@ body {
 }
 
 .app {
-  max-width: 1000px;
+  /* Ganzseitiges Layout (v0.7.x): kein zentrierter 1000px-Streifen mehr –
+     Header, Navigation, Dateiliste und Detail-Panel nutzen fast die
+     gesamte Fensterbreite UND der Inhalt füllt exakt das Fenster. */
+  max-width: none;
   margin: 0 auto;
-  padding: 2rem 1rem 4rem;
+  padding: 1rem 1.5rem 0.75rem;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Hauptinhalt füllt die Höhe zwischen Header/Nav und Footer. Er scrollt nur
+   dann selbst, wenn der Inhalt höher ist (z. B. Einstellungen, Mobil-Modus). */
+main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .app-header {
@@ -630,9 +660,62 @@ textarea:focus {
   gap: 0.75rem;
 }
 
+/* Grid-Elemente dürfen schrumpfen – ohne min-width:0 erzwingen Inputs ihre
+   Mindestbreite (~20 Zeichen) und das Formular scrollt seitlich. */
+.print-grid > * {
+  min-width: 0;
+}
+
+/* Ein Filament-Eintrag: Kopfzeile (Nummer + Entfernen) und 2×2-Felder
+   (Hersteller/Typ, Farbe/Menge) kompakt – passt in schmale Panels. */
+.fila-block {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem 0.7rem;
+  /* In sehr breiten Panels bleiben die Felder handlich, statt sich
+     über die halbe Fensterbreite zu ziehen. */
+  max-width: 700px;
+}
+
+.fila-block > * {
+  min-width: 0;
+}
+
+.fila-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.fila-field > span {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.fila-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 @media (max-width: 480px) {
   .print-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Breite Fenster (Info-Panel entsprechend breit): die vier kleinen
+   Zahl-/Kurzfelder (Zeit, Kosten, Nozzle, Platten) teilen sich eine Reihe;
+   lange Inhalte (Druckname, Filamente, Bemerkung) bleiben voll breit. */
+@media (min-width: 1400px) {
+  .print-grid {
+    grid-template-columns: repeat(4, 1fr);
   }
 }
 
@@ -685,26 +768,48 @@ button.link:hover {
 
 /* --- Side-by-Side-Layout: Liste links, Detail rechts (v0.3.1) ------------ */
 
-/* Container: Tabelle (links) + Detail-Panel (rechts) nebeneinander. */
+/* Dateien-Seite: Karte füllt die komplette main-Höhe (Vollbild-Layout). */
+.card.file-card {
+  height: 100%;
+  min-height: 0;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Dateiliste: filtert/spaltet unten via .filelist-body auf. */
+.filelist {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Container: Tabelle (links) + Detail-Panel (rechts) nebeneinander.
+   Füllt den Platz unter Filterleiste/Statuszeile aus (Vollbild-Layout). */
 .filelist-body {
   display: flex;
   gap: 1.25rem;
-  min-height: 400px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-/* Linke Spalte: die Dateitabelle (nimmt den restlichen Platz, scrollt). */
+/* Linke Spalte: die Dateitabelle als kompakte Liste (fixe Breite).
+   Die Spaltenhöhe = verfügbare Fensterhöhe; gescrollt wird nur hier innen. */
 .filelist-table-wrap {
-  flex: 1 1 0;
+  flex: 0 0 320px;
   min-width: 0;
   overflow-y: auto;
-  max-height: 60vh;
 }
 
-/* Rechte Spalte: Detail-/Übersichts-Panel fester Breite (breiter, v0.3.2,
-   damit Donut und Legende Platz haben). */
+/* Rechte Spalte: Detail-/Übersichts-Panel nimmt den restlichen Fensterplatz
+   ein (v0.7.x) – die Datei-Info nutzt damit fast die gesamte Fensterbreite,
+   die Dateiliste bleibt als schmale Spalte links. */
 .filelist-detail {
-  flex: 0 0 540px;
-  min-width: 440px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* Platzhalter, wenn noch keine Datei ausgewählt ist. */
@@ -735,8 +840,8 @@ button.link:hover {
 
 .file-detail-inline .dialog-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  max-height: calc(60vh - 50px);
   padding: 0.75rem 1.1rem;
 }
 
@@ -896,6 +1001,11 @@ button.link:hover {
     gap: 1rem;
   }
 
+  /* Karte darf in der Höhe wachsen – <main> scrollt dann für beide. */
+  .card.file-card {
+    height: auto;
+  }
+
   .filelist-table-wrap {
     /* Liste wird kompakter, damit das Detail darunter sichtbar ist.
        flex: none (statt geerbt flex:1 1 0) -> in column-Modus mit
@@ -924,4 +1034,49 @@ button.link:hover {
   .file-detail-inline .dialog-body {
     max-height: none;
   }
+}
+
+/* --- 3D-Model-Ansicht (F01, v0.9.0) --------------------------------------- */
+/* Host im Detail-Panel: feste Höhe, Panel-Hintergrund, abgerundet. Das Canvas
+   füllt den Host (Renderer setzt width/height je ResizeObserver). */
+.mv-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mv-host {
+  height: 340px;
+  border-radius: 10px;
+  background: var(--panel-2); /* Oliv-Sekundär (Szene-Hintergrund passend) */
+  border: 1px solid var(--border);
+  overflow: hidden;
+  position: relative;
+}
+
+.mv-host canvas {
+  display: block;
+}
+
+.mv-msg {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.mv-msg-error {
+  color: #ffb9a8; /* gedämpftes Warnrot (Kontrast auf Oliv) */
+}
+
+.mv-info {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.mv-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  opacity: 0.75;
 }

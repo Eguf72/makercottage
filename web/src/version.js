@@ -71,4 +71,23 @@
 //          als Kindprozess auf bin/node (better-sqlite3-ABI). Icons aus dem
 //          Favicon; un-signiert lokal testbar (UNSIGNED=1). Offen: Signing/
 //          Notarization + native Cross-Platform-Builds (CI). -> Minor +1
-export const VERSION = '0.7.0';
+// v0.8.0 – Tags & Filament-Metadaten: Neuer „Tags"-Tab im Detail-Panel
+//          (Chips ansehen/hinzufügen/entfernen, sofort gespeichert via
+//          POST /api/db/file/tags) + Tag-Filter in der Dateiliste (Eingabe
+//          + entfernbare Chips, OR-Suche). Backend: /api/files und
+//          /api/db/files akzeptieren ?tags= als Einzel-Tag oder JSON-Array
+//          mit OR-Verknüpfung, exakter JSON-Element-Match (%"Tag"%) und
+//          ESCAPE-Maskierung; /api/files listet nur noch echte Dateien
+//          (keine Ordner) und hängt die Tags je Zeile an. Filamente im
+//          Druck-Tab als Blöcke mit Hersteller/Typ/Farbe/Menge (Datalists).
+//          Vollbild-Layout: Höhe über #root/html/body/.app geschlossen,
+//          Footer bleibt sichtbar, nur Panels scrollen intern. -> Minor +1
+// v0.9.0 – 3D-Model-Ansicht (F01): neuer Reiter „🧊 3D" im Detail-Panel –
+//          das Modell wird AUTOMATISCH aus der Datei erzeugt: Backend-Endpunkt
+//          GET /api/db/file/raw streamt die Datei von der lokalen Quelle
+//          (Traversal-Schutz, NAS → Hinweis), das Frontend parst client-side
+//          per three.js (STL/OBJ/PLY/3MF/AMF) bzw. occt-import-js (STEP via
+//          OpenCascade-WASM) und rendert dreh-/zoombare Meshes mit Maße- und
+//          Dreieck-Info. Lazy-Chunk: three.js (~680 kB) lädt erst im 3D-Tab.
+//          -> Minor +1 (neue Fähigkeit)
+export const VERSION = '0.9.0';

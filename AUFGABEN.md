@@ -1,6 +1,6 @@
 # MakerCottage – Aufgabenliste
 
-> Stand: 2026-11-16 · v0.7.0
+> Stand: 2026-12-06 · v0.9.0
 > Fortschritt im Detail: `FORTSCHRITT.md`
 
 ## Legende (Zustand)
@@ -136,11 +136,28 @@
 
 ---
 
+## Tags, Filament & Vollbild-Layout (v0.8.0)
+| ID | Aufgabe | Zustand | Notiz |
+|----|---------|---------|-------|
+| T61 | Tags bearbeiten + filtern (JSON-Arrays in der DB) | Fertig (v0.8.0) | **Detail-Panel:** neuer Reiter „Tags" – Chips ansehen/hinzufügen (Enter oder Button)/entfernen (✕), **sofortiges Speichern** via `POST /api/db/file/tags` (`api.updateFileTags`). **Liste:** Tag-Filter-Input + entfernbare Filter-Chips + „Tags zurücksetzen"; Filter-Array wird als `?tags=` JSON-Array gesendet. **Backend:** `getFiles()` akzeptiert Einzel-Tag **oder** JSON-Array – ODER-verknüpfte `LIKE '%"Tag"%' ESCAPE '\'`-Platzhalter (exaktes JSON-Element, Wildcards maskiert); `updateFileTagsByName()` speichert `JSON.stringify(tags)`. `/api/files` hängt Tags je Zeile an (`withTags()`), listet **nur echte Dateien** (keine Ordner) und unterstützt `?tags=` ebenfalls. Hintergrund-Klick (Auswahl aufheben) hängt jetzt am `document` und nimmt `.controls` aus |
+| T62 | Filament-Metadaten je Filament: Hersteller, Typ, Farbe, Menge | Fertig (v0.8.0) | Druck-Reiter: Filament-**Blöcke** in voller Panel-Breite mit 4 Feldern (Hersteller/Typ/Farbe/Menge g) + Datalists `mc-manufacturers`/`mc-materials`/`mc-colors` (Freitext möglich); gespeichert im JSON-Feld `filaments` nun mit `{ manufacturer, material, color, grams }` (`updateFilePrint`); leere Zeilen verworfen. Dient später als Material-Pool (Slicer später) |
+| T63 | Vollbild-Layout: keine Seiten-Scrolling, Footer immer sichtbar | Fertig (v0.8.0) | Höhenkette `html, body` → **`#root { height: 100% }`** (fehlte in React – App wuchs auf Inhaltshöhe, Footer war abgeschnitten) → `.app { height: 100%; display: flex; flex-direction: column }`; `.filelist-body { flex: 1 1 auto; min-height: 0 }` füllt zwischen Header/Nav und Footer; Tabelle (320px) und Detail-Panel scrollen nur intern; `.card.file-card { height: 100% }` |
+| T64 | Windows-Start-Fix: ESM-Import mit absolutem Windows-Pfad crasht | Fertig (v0.8.0) | `electron/main.js` `await import('C:\\…')` → Node deckt `C:` als URL-Scheme auf → `ERR_UNSUPPORTED_ESM_URL_SCHEME` → Fehlerdialog und Absturz beim Laden des Launchers. **Fix:** `importLauncher()` mit `pathToFileURL(...).href` (empirisch mit CI-Node v26.13.0 bestätigt). Zusätzlich `launcher.mjs` `spawn(…, { windowsHide: true })` → kein schwarzes Konsolen-Zweitfenster unter Windows. Betroffen war nur der v0.7.0-Installer; Fix kommt mit dem nächsten CI-Build (v0.8.0). macOS/Linux nicht betroffen |
+
+---
+
+## 3D-Model-Ansicht (v0.9.0)
+| ID | Aufgabe | Zustand | Notiz |
+|----|---------|---------|-------|
+| T65 | Automatische 3D-Ansicht aus den Dateien (F01) | Fertig (v0.9.0) | **Backend:** `GET /api/db/file/raw?name=&path=` streamt die Roh-Datei (Traversal-Schutz, NAS → 400 + Hinweis; Lektion: `return reply.send(stream)` in async-Handlern, sonst „stream closed prematurely"). **Frontend:** 4. Reiter „🧩 3D" via `React.lazy` – `ModelView.jsx` rendert mit three.js (OrbitControls, GridHelper unterm Modell, Kamera auf Bounding-Box, Maße+Dreiecks-Info, Fortschritt). **Formate:** STL/OBJ/PLY/3MF/AMF (three-Loader) + **STEP/STP via occt-import-js (OpenCascade-WASM 7,6 MB, lazy)**. Gcode + NAS → Hinweis. **Verifiziert im Browser:** 3MF (4 Körper, 6.448 Dreiecke), STEP (8 Körper, 9.488 Dreiecke), STL 43 MB (860.640 Dreiecke, ~0,5 s) – 0 Console-Errors |
+
+---
+
 ## Ausblick (nicht im Prototyp)
 | ID | Aufgabe | Zustand |
 |----|---------|---------|
-| F01 | 3D-Ansicht: `react-three-fiber` + `/api/files/:id/preview` | Ausgeschoben |
-| F02 | Tags / Kategorien (+ SQLite) | **Fertig** (v0.2.3) |
+| F01 | 3D-Ansicht: `react-three-fiber` + `/api/files/:id/preview` | **Fertig (v0.9.0, leicht anders)** | Umgesetzt als **`ModelView.jsx`** (three.js direkt statt react-three-fiber – leichter, kein Extra-Reconciler) + **`GET /api/db/file/raw`** statt `/files/:id/preview` (Stream statt Preview-Render – parsen passiert client-side). STL/OBJ/PLY/3MF/AMF + **STEP via occt-import-js-WASM**; Gcode-Werkzeugweg-Ansicht weiterhin offen; NAS-Quelle → Hinweis |
+| F02 | Tags / Kategorien (+ SQLite) | **Fertig** (v0.2.3, Bearbeiten + Filter in **v0.8.0**) |
 | F03 | Druckstatus / Druck-Schlange (Queue) | Druckdaten Fertig (v0.2.4), Queue offen |
 | F04 | Desktop-Wrapper – Option A (portabel) **Fertig v0.3.0**; Option C (Electron) offen | In Arbeit | T43 (A), T45 (C) |
 | F07 | GUI-Umgstaltung: Side-by-Side-Layout | **Fertig** (v0.3.1) | Liste links + Detail rechts inline; Review: 3 Fehler behoben. **Responsive:** < 800px stapelt (Liste oben, Detail darunter, kein horizontaler Überlauf) + visuelle Verifizierung via Chrome-Headless/CDP (`docs/screenshots/`) |

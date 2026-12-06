@@ -8,6 +8,8 @@ import Overview from './Overview.jsx';
  * `onQuery(params)` löst ein Laden aus; `refreshKey` erzwingt ein Neuladen.
  * Das Detail-Panel (`FileDetail`) wird rechts inline eingeblendet,
  * sobald eine Datei per Klick ausgewählt wird.
+ * Zusätzlich: Tag-Filter (ODER-Suche) – mehrere aktive Tags matchen Dateien,
+ * die mindestens einen der Tags haben.
  */
 // Wie viele Zeichen der Name in der Liste zeigt; längerer Text wird
 // mit „…" gekürzt, der volle Name bleibt im Tooltip (title) beim Hover.
@@ -16,6 +18,9 @@ const MAX_NAME_LEN = 30;
 export default function FileList({ types = [], refreshKey = 0 }) {
   const [q, setQ] = useState('');
   const [type, setType] = useState('all');
+  // Aktive Tag-Filter + Eingabefeld für den nächsten Filter-Tag.
+  const [tags, setTags] = useState([]);
+  const [tagInput, setTagInput] = useState('');
   const [data, setData] = useState({ files: [], count: 0, total: 0 });
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -43,7 +48,58 @@ export default function FileList({ types = [], refreshKey = 0 }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey]);
 
-  const apply = () => load({ q, type });
+  // Klick ins Freie hebt die Auswahl auf -> die Overview erscheint wieder.
+  // Der Listener hängt am document (bewusst NICHT nur am .filelist-body-Div):
+  // Freie Flächen unterhalb der Liste und der Seitenhintergrund liegen außerhalb
+  // jenes Divs – dort würde der Klick sonst gar nicht ankommen.
+  // Ausgenommen sind bewusst: Tabellenzeilen (tr – wählen ja aus), das
+  // Detail-/Übersichts-Panel rechts (.filelist-detail) und die Filterleiste
+  // (.controls – dort lösen Buttons sonst unbeabsichtigt Abwahl aus).
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (!(e.target instanceof Element)) return;
+      const inRow = e.target.closest('tr');
+      const inDetail = e.target.closest('.filelist-detail');
+      const inControls = e.target.closest('.controls');
+      if (!inRow && !inDetail && !inControls) setCurrentFile(null);
+    };
+    document.addEventListener('click', onDocClick);
+    return () => document.removeEventListener('click', onDocClick);
+  }, []);
+
+  const apply = () => {
+    const params = { q, type };
+    if (tags.length) params.tags = JSON.stringify(tags);
+    load(params);
+  };
+
+  // Neuen Tag zum Filter hinzufügen (Enter oder Button) und sofort filtern.
+  const addTagFilter = () => {
+    const t = tagInput.trim();
+    if (!t || tags.includes(t)) {
+      setTagInput('');
+      return;
+    }
+    const next = [...tags, t];
+    setTags(next);
+    setTagInput('');
+    load({ q, type, tags: JSON.stringify(next) });
+  };
+
+  // Einen Filter-Tag entfernen.
+  const removeTagFilter = (t) => {
+    const next = tags.filter((x) => x !== t);
+    setTags(next);
+    const params = { q, type };
+    if (next.length) params.tags = JSON.stringify(next);
+    load(params);
+  };
+
+  // Alle Filter-Tags auf einmal entfernen.
+  const clearTagFilters = () => {
+    setTags([]);
+    load({ q, type });
+  };
 
   return (
     <div className="filelist">
@@ -64,6 +120,38 @@ export default function FileList({ types = [], refreshKey = 0 }) {
           ))}
         </select>
         <button onClick={apply}>Anwenden</button>
+
+        {/* Tag-Filter: Eingabe + aktive Chips */}
+        <input
+          type="search"
+          placeholder="Nach Tag filtern …"
+          value={tagInput}
+          onChange={(e) => setTagInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addTagFilter();
+            }
+          }}
+          style={{ maxWidth: '11rem' }}
+        />
+        {tags.length > 0 && (
+          <>
+            {tags.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => removeTagFilter(t)}
+                title="Diesen Tag-Filter entfernen"
+              >
+                🏷️ {t} ✕
+              </button>
+            ))}
+            <button type="button" onClick={clearTagFilters} title="Alle Tag-Filter entfernen">
+              Tags zurücksetzen
+            </button>
+          </>
+        )}
       </div>
 
       <p className="status">{status}</p>
@@ -74,16 +162,7 @@ export default function FileList({ types = [], refreshKey = 0 }) {
       ) : data.files.length === 0 ? (
         <p className="empty">Keine Dateien gefunden.</p>
       ) : (
-        <div className="filelist-body" onClick={(e) => {
-          // Nur echten "Hintergrund"-Klick behandeln:
-          // Klick auf einer Zeile (tr) oder innerhalb des Detail-Panels
-          // darf die Auswahl nicht aufheben.
-          const clickedTr = e.target.closest('tr');
-          const clickedDetail = e.target.closest('.filelist-detail');
-          if (!clickedTr && !clickedDetail) {
-            setCurrentFile(null);
-          }
-        }}>
+        <div className="filelist-body">
           {/* Links: Dateitabelle */}
           <div className="filelist-table-wrap">
             <table className="table">
@@ -107,6 +186,14 @@ export default function FileList({ types = [], refreshKey = 0 }) {
                       <td>
                         {f.isDirectory ? '📁 ' : ''}
                         <span title={full}>{shown}</span>
+                        {Array.isArray(f.tags) && f.tags.length > 0 && (
+                          <span
+                            className="muted"
+                            style={{ marginLeft: '0.5rem', fontSize: '0.8em', whiteSpace: 'nowrap' }}
+                          >
+                            🏷️ {f.tags.join(', ')}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -121,7 +208,7 @@ export default function FileList({ types = [], refreshKey = 0 }) {
               <FileDetail
                 file={currentFile}
                 inline
-                onSaved={() => load({ q, type })}
+                onSaved={() => apply()}
               />
             ) : (
               <Overview />

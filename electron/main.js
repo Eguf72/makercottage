@@ -12,6 +12,15 @@
 
 const { app, BrowserWindow, shell, Menu, dialog } = require('electron');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+// Dynamic import einer Windows-Pfadangabe (z. B. 'C:\Program Files\...')
+// wirft ERR_UNSUPPORTED_ESM_URL_SCHEME (das Laufwerk 'c:' wird als URL-Scheme
+// gedeutet). Deshalb IMMER per pathToFileURL(...).href importieren – auch auf
+// Unix, wo absolute Pfade funktionieren, ist die URL-Form die sichere Variante.
+function importLauncher(esmPath) {
+  return import(pathToFileURL(esmPath).href);
+}
 
 let mainWindow = null;
 let serverChild = null;
@@ -32,7 +41,7 @@ async function createWindow() {
   // Launcher importieren (ES-Modul → dynamischer Import aus CommonJS)
   let launch;
   try {
-    ({ launch } = await import(getLauncherPath()));
+    ({ launch } = await importLauncher(getLauncherPath()));
   } catch (err) {
     dialog.showErrorBox(
       'MakerCottage konnte nicht starten',

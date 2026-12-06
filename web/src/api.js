@@ -13,6 +13,11 @@ async function request(path, options) {
 }
 
 export const api = {
+  // URL zur Roh-Datei für die 3D-Vorschau (kein JSON – die Datei wird als
+  // Stream ausgeliefert; Loader laden sie selbst per fetch/XHR).
+  rawFileUrl: (name, path) =>
+    '/api/db/file/raw?' +
+    new URLSearchParams(path ? { name, path } : { name }).toString(),
   getConfig: () => request('/api/config'),
   saveConfig: (data) => request('/api/config', { method: 'POST', body: JSON.stringify(data) }),
   getTypes: () => request('/api/types'),
@@ -39,6 +44,12 @@ export const api = {
     request('/api/db/file/print', {
       method: 'POST',
       body: JSON.stringify({ name, ...fields }),
+    }),
+  // Tags einer Datei setzen (JSON-Array, z. B. ["Büro","Klammer"]).
+  updateFileTags: (name, tags) =>
+    request('/api/db/file/tags', {
+      method: 'POST',
+      body: JSON.stringify({ name, tags }),
     }),
   // Datei im nativen Dateimanager öffnen (Finder/Explorer/Filen).
   revealFile: (name, path) =>

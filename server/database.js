@@ -77,7 +77,7 @@ const printColumns = [
 
 // Standard-Einstellungen setzen (falls noch nicht vorhanden)
 const defaultSettings = [
-  ['version', '0.7.0'],
+  ['version', '0.9.0'],
   ['db_version', '5'],
   // Referenzpreis für die automatische Kostenschätzung (€/kg) im Druck-Tab.
   ['filament_price_per_kg', '20'],
@@ -140,9 +140,28 @@ export function getFiles(filters = {}) {
     params.push(`%${filters.q}%`);
   }
 
+  // Tags-Filter: Einzel-Tag ('Büro') ODER JSON-Array ('["Büro","Klammer"]').
+  // Mehrere Tags werden ODER-verknüpft. Gesucht wird nach dem Tag exakt als
+  // JSON-Element (%"Tag"%), damit „Büro" nicht versehentlich „Bürostuhl" trifft.
+  // LIKE-Wildcards (% _) und der Escape selbst werden maskiert.
   if (filters.tags) {
-    sql += ' AND tags LIKE ?';
-    params.push(`%${filters.tags}%`);
+    let tagList;
+    try {
+      const parsed = JSON.parse(filters.tags);
+      if (Array.isArray(parsed) && parsed.length) {
+        tagList = parsed.map((t) => String(t).trim()).filter(Boolean);
+      }
+    } catch {
+      // kein JSON – als einzelner Tag behandeln
+    }
+    if (!tagList || !tagList.length) tagList = [String(filters.tags).trim()].filter(Boolean);
+    if (tagList.length) {
+      sql += ` AND (${tagList.map(() => "tags LIKE ? ESCAPE '\\'").join(' OR ')})`;
+      for (const t of tagList) {
+        const esc = t.replace(/([\\%_])/g, '\\$&');
+        params.push(`%"${esc}"%`);
+      }
+    }
   }
 
   sql += ' ORDER BY name COLLATE NOCASE';
@@ -160,10 +179,12 @@ export function updateFileTags(path, tags) {
 }
 
 // Datei-Tags aktualisieren (Upsert: bei fehlendem Eintrag einen anlegen).
+// Tags kommen als JSON-Array (z.B. ['Büro','Klammer']) -> speichert als JSON-String in TEXT-Spalte.
 export function updateFileTagsByName(name, tags) {
   const existing = db.prepare('SELECT id FROM file_index WHERE name = ? LIMIT 1').get(name);
   if (existing) {
-    db.prepare('UPDATE file_index SET tags = ? WHERE id = ?').run(tags, existing.id);
+    // UPDATE: Setze Tags direkt als JSON-Array
+    db.prepare('UPDATE file_index SET tags = ? WHERE id = ?').run(JSON.stringify(tags), existing.id);
     return { updated: true, id: existing.id };
   }
   const ext = String(name).split('.').pop().toLowerCase() || 'no-ext';
@@ -199,21 +220,26 @@ export function getPrintNameMap() {
 
 // Druck-Informationen einer Datei aktualisieren (Upsert nach Name).
 // Unbekannter Name: Eintrag anlegen wie bei den Tags, damit keine Datei verloren geht.
-// Benutzte Filamente werden als JSON-Array gespeichert (Material + Menge je Eintrag);
-// leere Zeilen (kein Material und keine Menge) werden verworfen.
+// Benutzte Filamente werden als JSON-Array gespeichert (Hersteller, Typ, Farbe
+// und Menge je Eintrag); Zeilen ohne jeden Inhalt werden verworfen.
 export function updateFilePrint(name, fields = {}) {
   const existing = db.prepare('SELECT id FROM file_index WHERE name = ? LIMIT 1').get(name);
   const clean = (v) => (v === undefined || v === null ? null : v);
   const rawFilaments = Array.isArray(fields.filaments) ? fields.filaments : [];
   const filaments = rawFilaments
     .map((f) => ({
+      manufacturer: String(f?.manufacturer ?? '').trim(),
       material: String(f?.material ?? '').trim(),
+      color: String(f?.color ?? '').trim(),
       grams:
         f?.grams === '' || f?.grams == null
           ? null
           : Number(String(f.grams).replace(',', '.')),
     }))
-    .filter((f) => f.material !== '' || f.grams != null);
+    .filter(
+      (f) =>
+        f.manufacturer !== '' || f.material !== '' || f.color !== '' || f.grams != null,
+    );
   const f = {
     print_name: String(fields.print_name ?? ''),
     print_time_min: clean(fields.print_time_min),

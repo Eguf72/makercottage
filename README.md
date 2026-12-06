@@ -1,6 +1,6 @@
 # MakerCottage
 
-![Version](https://img.shields.io/badge/Version-0.7.0-e8833a)
+![Version](https://img.shields.io/badge/Version-0.9.0-e8833a)
 ![Plattformen](https://img.shields.io/badge/Plattformen-macOS%20%7C%20Linux%20%7C%20Windows-2f80ed)
 ![CI+%20+%20Release](https://img.shields.io/github/actions/workflow/status/Eguf72/makercottage/electron-build.yml)
 ![Signatur](https://img.shields.io/badge/Signatur-un--signiert-f0ad4e)
@@ -37,18 +37,22 @@ gehalten und für spätere Erweiterungen gebaut (3D-Vorschau, Druck-Schlange).
 
 ## Screenshots
 
-Alle Screenshots zeigen **v0.7.0** (Footer: `MakerCottage · UI v0.7.0 · Server
-v0.7.0`); Demo-Daten liegen in `.testprintfiles`.
+Alle Screenshots zeigen den **v0.7.0**-Stand (Footer: `MakerCottage · UI
+v0.7.0 · Server v0.7.0`); Demo-Daten liegen in `.testprintfiles`. Seit
+**v0.8.0** kommt der **Tag-Filter** in der Dateiliste dazu, seit **v0.9.0**
+der **🧊 3D-Reiter** im Detail-Panel.
 
 | Datei-Übersicht | Detailfenster · Druck-Tab | Einstellungen |
 |---|---|---|
 | ![Dateien-Übersicht](docs/screenshots/v070-01-dateien.png) | ![Druck-Tab](docs/screenshots/v070-02-druck.png) | ![Einstellungen](docs/screenshots/v070-03-einstellungen.png) |
 
 - **Dateien:** Liste (nach Name) + **Übersicht**-Panel (Typ-Donut-Chart,
-  „Zuletzt hinzugefügt"); Typ-Filter + Textsuche in der Kopfzeile.
+  „Zuletzt hinzugefügt"); Typ-Filter, Textsuche und **Tag-Filter** in der
+  Kopfzeile.
 - **Druck-Tab:** pro Datei editierbar – Druckname, Druckzeit, Druckkosten
-  (automatische Schätzung `≈ (gramm/1000) × Referenzpreis`), Filamente
-  (Material + Menge), Nozzle-Größe, Anzahl Druckplatten, Bemerkung.
+  (automatische Schätzung `≈ (gramm/1000) × Referenzpreis`), Filamente als
+  Blöcke (**Hersteller + Typ + Farbe + Menge**), Nozzle-Größe, Anzahl
+  Druckplatten, Bemerkung.
 - **Einstellungen:** Quelle wählen – **NAS (SMB)** oder **Lokales Verzeichnis**
   – Pfad-Picker + Standard-Slicer.
 
@@ -160,6 +164,14 @@ enthält **5 Installer** (un-signiert, `UNSIGNED=1`):
 > Quelle" blockiert → Rechtsklick → „Öffnen", oder
 > `xattr -dr com.apple.quarantine <App>`.
 
+> **Windows SmartScreen (un-signiert):** beim ersten Start zeigt Windows
+> „Windows hat Ihren PC geschützt" → **„Weitere Informationen"** →
+> **„Trotzdem ausführen"** (der Installer ist nicht signiert, s. oben).
+>
+> **Windows-Bugfix (v0.8.0):** der v0.7.0-Installer startete aus einem Bug im
+> Electron-Loader nicht (ESM-Import mit Windows-Pfad, FORTSCHRITT T64). Ab
+> **v0.8.0** ist das gefixt – Windows nutzt bitte den v0.8.0-Installer.
+
 ---
 
 ## Native Cross-Platform-Builds & GitHub-Release (CI)
@@ -231,9 +243,9 @@ ausgeklammert) verglichen:
 
 | `current` | `latest` | `available` |
 |---|---|---|
-| `0.6.0` | `0.7.0` | **`true`** (Update) |
-| `0.7.0` | `0.7.0` | `false` |
-| `0.8.0` | `0.7.0` | `false` |
+| `0.8.0` | `0.9.0` | **`true`** (Update) |
+| `0.9.0` | `0.9.0` | `false` |
+| `0.10.0` | `0.9.0` | `false` |
 
 Antwort: `{ current, latest, available, releaseTitle, releaseUrl, downloadUrl,
 notes }`. Erst ein **existierendes** GitHub-Release mit Assets lässt den
@@ -270,15 +282,15 @@ Endpunkt sinnvoll antworten – dafür sorgt die CI oben.
 
 ## Versionierung
 Die Versionsnummer hat **eine einzige Quelle**: `web/src/version.js`
-(`export const VERSION = '0.7.0'`); `server/package.json` und `web/package.json`
+(`export const VERSION = '0.9.0'`); `server/package.json` und `web/package.json`
 sind darauf abgestimmt. Der Footer importiert sie (`v{VERSION}`).
 
 Schema `MAJOR.MINOR.PATCH` (Major bleibt `0`):
 
 | Anlass | Aktion | Beispiel |
 |---|---|---|
-| Fehlerkorrektur | 3. Zähler (Patch) **+1** | `0.7.0 → 0.7.1` |
-| Neue Funktion | 2. Zähler (Minor) **+1**, 3. auf **0** | `0.7.0 → 0.8.0` |
+| Fehlerkorrektur | 3. Zähler (Patch) **+1** | `0.9.0 → 0.9.1` |
+| Neue Funktion | 2. Zähler (Minor) **+1**, 3. auf **0** | `0.9.0 → 0.10.0` |
 
 Nach jeder Änderung nur die `VERSION` in `version.js` anpassen, `npm run build`
 (Produktivbetrieb ohne Neustart) und – für eine neue Version – einen `v*`-Tag
@@ -292,14 +304,27 @@ pushen (triggert Build + Release, siehe oben).
   Scannen: der Dateiname), den man im Detailfenster beliebig überschreiben kann.
 - **Übersicht-Panel** im Tab „Dateien": Typ-Verteilung (Donut-Chart) +
   „Zuletzt hinzugefügt".
-- **Detailfenster:** klickbarer Dateiname öffnet einen Modal mit zwei Tabs
-  (**Druck** aktiv / **Metadaten**), schließbar per ✕, ESC oder Hintergrund-Klick.
+- **Detailfenster:** klickbarer Dateiname öffnet einen Modal mit vier Tabs
+  (**Druck · 🧊 3D · Tags · Metadaten**), schließbar per ✕, ESC oder
+  Hintergrund-Klick.
 - **Druck-Tab:** pro Datei editierbar – Name, Druckzeit (Min), Druckkosten (€),
-  benötigte Filamente (Material + Menge je Zeile, mehrfach), Nozzle-Größe,
-  Anzahl Druckplatten, Bemerkung; **automatische Kostenschätzung**
-  `(gramm/1000) × Referenzpreis` mit „≈ übernehmen".
+  benötigte Filamente als Blöcke mit **Hersteller, Typ, Farbe und Menge (g)**
+  (Vorschlags-Datalists, Freitext möglich), Nozzle-Größe, Anzahl Druckplatten,
+  Bemerkung; **automatische Kostenschätzung** `(gramm/1000) × Referenzpreis`
+  mit „≈ übernehmen".
+- **Tags-Tab:** Tags als Chips ansehen, hinzufügen (Eingabe + Enter/Button)
+  und entfernen (✕ am Chip) – Änderungen werden **sofort** gespeichert.
+- **🧊 3D-Ansicht (v0.9.0):** der Reiter „3D" erzeugt das Modell **automatisch
+  aus der Datei** – STL/OBJ/PLY/3MF/AMF per three.js, **STEP** über
+  OpenCascade-WASM (läd nur im Tab). Drehen/zoomen/verschieben, Boden-Raster,
+  Maße (X×Y×Z) und Dreieckzahl. Gcode/NAS-Quelle → Hinweis. Läuft client-side,
+  Chunk+WASM laden nur bei Bedarf.
+- **Tag-Filter** in der Dateiliste: Filter-Tags als entfernbare Chips
+  (+ „Tags zurücksetzen"); mehrere Tags werden **ODER-verknüpft** (eine Datei
+  zählt, wenn sie mindestens einen der Tags trägt); Datei-Zeilen zeigen
+  gesetzte Tags als `🏷️ …`-Anhang.
 - **Metadaten-Tab:** Endung, Größe, letzte Änderung, Erstellt (optional),
-  **vollständiger Pfad**, DB-ID (optional).
+  Tags (falls gesetzt), **vollständiger Pfad**, DB-ID (optional).
 - **SQLite-Persistenz** (`~/.makercottage/makercottage.db`): Metadaten, Tags und
   Druckdaten überleben ein Neuladen und einen neuen Scan (beim Scan werden die
   Druck-Felder nicht überschrieben).
@@ -322,11 +347,12 @@ pushen (triggert Build + Release, siehe oben).
 | GET  | `/api/nas/discover` | Netzwerk-Suche nach SMB-Diensten |
 | POST | `/api/nas/shares` | Shares des NAS auflisten (Share-Picker) |
 | POST | `/api/browse` | Unterverzeichnisse + Breadcrumb für den Pfad-Picker (NAS + lokal) |
-| GET  | `/api/files?type=&q=&sort=&order=` | Gefilterte/sortierte Datei-Liste (indexiert die Funde) |
-| GET  | `/api/db/files?type=&q=&tags=` | Indexierte Dateien aus der SQLite-DB |
+| GET  | `/api/files?type=&q=&sort=&order=&tags=` | Gefilterte/sortierte Datei-Liste (indexiert die Funde); `tags` = Einzel-Tag oder JSON-Array (ODER-Suche) |
+| GET  | `/api/db/files?type=&q=&tags=` | Indexierte Dateien aus der SQLite-DB; `tags` = Einzel-Tag oder JSON-Array (ODER-Suche) |
 | POST | `/api/db/scan` | Verzeichnis scannen + in die DB indexieren (`source`/`path`) |
 | GET  | `/api/db/file?name=` | Einzelnen DB-Eintrag (Metadaten + Druckdaten + `pricePerKg`) |
-| POST | `/api/db/file/tags` | Tags einer Datei aktualisieren (Upsert nach Name) |
+| GET  | `/api/db/file/raw?name=&path=` | Roh-Datei als Stream (3D-Vorschau); lokale Quelle mit Traversal-Schutz, NAS → 400 + Hinweis |
+| POST | `/api/db/file/tags` | Tags einer Datei aktualisieren (Upsert nach Name; Tags als JSON-Array) |
 | POST | `/api/db/file/print` | Druckinformationen einer Datei aktualisieren (Upsert nach Name) |
 | GET  | `/api/db/settings?key=` | Einstellung(en) lesen (z. B. `filament_price_per_kg`) |
 | POST | `/api/db/settings` | Einstellung schreiben (`key`/`value`) |

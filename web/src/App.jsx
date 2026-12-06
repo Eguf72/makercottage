@@ -69,7 +69,7 @@ export default function App() {
 
       <main>
         {tab === 'files' ? (
-          <section className="card">
+          <section className="card file-card">
             <FileList types={types} refreshKey={refreshKey} />
           </section>
         ) : (
